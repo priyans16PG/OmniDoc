@@ -62,6 +62,10 @@ yarn-error.log
 
 # Temporary files created by Metro to check the health of the file watcher
 .metro-health-check*
+# Release signing secrets (keystore is covered by *.keystore above).
+# BACK UP keystore.properties + omnidoc-release.keystore somewhere safe —
+# losing them means you can never update the app on the Play Store.
+android/keystore.properties
 
 # testing
 /coverage

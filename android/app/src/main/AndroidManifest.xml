@@ -1,6 +1,10 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Phase 4: the document scanner opens the camera to capture pages. -->
+    <uses-permission android:name="android.permission.CAMERA" />
 
     <application
       android:name=".MainApplication"
@@ -10,7 +14,8 @@
       android:allowBackup="false"
       android:theme="@style/AppTheme"
       android:usesCleartextTraffic="${usesCleartextTraffic}"
-      android:supportsRtl="true">
+      android:supportsRtl="true"
+      tools:replace="android:allowBackup">
       <activity
         android:name=".MainActivity"
         android:label="@string/app_name"
@@ -21,6 +26,60 @@
         <intent-filter>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent-filter>
+
+        <!--
+          Phase 2 + format expansion — "Open with OmniDoc" / default handler.
+          Registers the app for VIEW intents carrying documents, spreadsheets,
+          presentations, e-books, code and images, from any provider
+          (file managers, Gmail, Drive, Chrome downloads...). `content`
+          covers modern Android (scoped storage); `file` is kept for older
+          senders. launchMode="singleTask" above routes subsequent opens
+          through onNewIntent.
+        -->
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="content" />
+            <data android:scheme="file" />
+            <data android:mimeType="application/pdf" />
+            <data android:mimeType="application/msword" />
+            <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+            <data android:mimeType="text/plain" />
+            <data android:mimeType="text/markdown" />
+            <data android:mimeType="text/rtf" />
+            <data android:mimeType="application/rtf" />
+            <data android:mimeType="application/vnd.oasis.opendocument.text" />
+            <data android:mimeType="application/vnd.apple.pages" />
+            <data android:mimeType="application/vnd.ms-excel" />
+            <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+            <data android:mimeType="text/csv" />
+            <data android:mimeType="application/vnd.oasis.opendocument.spreadsheet" />
+            <data android:mimeType="application/vnd.apple.numbers" />
+            <data android:mimeType="application/vnd.ms-powerpoint" />
+            <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+            <data android:mimeType="application/vnd.apple.keynote" />
+            <data android:mimeType="application/vnd.oasis.opendocument.presentation" />
+            <data android:mimeType="application/epub+zip" />
+            <data android:mimeType="application/x-mobipocket-ebook" />
+            <data android:mimeType="text/html" />
+            <data android:mimeType="text/css" />
+            <data android:mimeType="application/json" />
+            <data android:mimeType="application/xml" />
+            <data android:mimeType="text/xml" />
+            <data android:mimeType="image/svg+xml" />
+            <data android:mimeType="image/tiff" />
+            <data android:mimeType="image/bmp" />
+            <data android:mimeType="image/vnd.adobe.photoshop" />
+            <data android:mimeType="application/illustrator" />
+            <data android:mimeType="application/ofd" />
+            <data android:mimeType="image/jpeg" />
+            <data android:mimeType="image/png" />
+            <data android:mimeType="image/webp" />
+            <data android:mimeType="image/gif" />
+            <data android:mimeType="image/heic" />
+            <data android:mimeType="image/heif" />
         </intent-filter>
       </activity>
     </application>

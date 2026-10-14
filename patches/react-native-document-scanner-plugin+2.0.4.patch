@@ -1,0 +1,252 @@
+diff --git a/node_modules/react-native-document-scanner-plugin/android/src/main/java/com/documentscanner/DocumentScannerModule.kt b/node_modules/react-native-document-scanner-plugin/android/src/main/java/com/documentscanner/DocumentScannerModule.kt
+index fbb6836..1963699 100644
+--- a/node_modules/react-native-document-scanner-plugin/android/src/main/java/com/documentscanner/DocumentScannerModule.kt
++++ b/node_modules/react-native-document-scanner-plugin/android/src/main/java/com/documentscanner/DocumentScannerModule.kt
+@@ -1,14 +1,12 @@
+ package com.documentscanner
+ 
+ import android.app.Activity
++import android.content.Intent
+ import android.graphics.Bitmap
+ import android.graphics.BitmapFactory
+ import android.net.Uri
+ import android.util.Base64
+-import androidx.activity.result.ActivityResultLauncher
+-import androidx.activity.result.IntentSenderRequest
+-import androidx.activity.ComponentActivity
+-import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
++import com.facebook.react.bridge.ActivityEventListener
+ import com.facebook.react.bridge.Promise
+ import com.facebook.react.bridge.ReactApplicationContext
+ import com.facebook.react.bridge.ReadableMap
+@@ -26,14 +24,42 @@ import java.io.ByteArrayOutputStream
+ import java.io.FileNotFoundException
+ import java.util.Objects
+ 
++/**
++ * OmniDoc patched version of react-native-document-scanner-plugin 2.0.4.
++ *
++ * Upstream bug: scanDocument() registers an ActivityResultLauncher through
++ * ComponentActivity.activityResultRegistry on EVERY call — with the stock
++ * fixed key the second scan in a session crashes (NullPointerException),
++ * and with a unique key the very first scan crashes on current androidx
++ * ("register while current state is RESUMED ... must call register before
++ * they are STARTED").
++ *
++ * This patch removes the registry entirely: the scan intent is launched
++ * with the classic Activity.startIntentSenderForResult and the result is
++ * received through React Native's ActivityEventListener — the same
++ * pattern @react-native-google-signin uses. No lifecycle restrictions,
++ * any number of scans per session.
++ */
+ @ReactModule(name = DocumentScannerModule.NAME)
+ class DocumentScannerModule(reactContext: ReactApplicationContext) :
+-  NativeDocumentScannerSpec(reactContext) {
++  NativeDocumentScannerSpec(reactContext), ActivityEventListener {
+ 
+-  override fun getName(): String {
+-    return NAME
++  companion object {
++    const val NAME = "DocumentScanner"
++    private const val SCAN_REQUEST_CODE = 70117
++  }
++
++  /** The promise awaiting the scan result (null when no scan is running). */
++  private var pendingPromise: Promise? = null
++  private var pendingWantsBase64: Boolean = false
++  private var pendingImageQuality: Int = 100
++
++  init {
++    reactContext.addActivityEventListener(this)
+   }
+ 
++  override fun getName(): String = NAME
++
+   @Throws(FileNotFoundException::class)
+   fun getImageInBase64(currentActivity: Activity, croppedImageUri: Uri, quality: Int): String {
+     val bitmap = BitmapFactory.decodeStream(
+@@ -46,8 +72,33 @@ class DocumentScannerModule(reactContext: ReactApplicationContext) :
+   }
+ 
+   override fun scanDocument(options: ReadableMap, promise: Promise) {
++    try {
++      scanDocumentInstrumented(options, promise)
++    } catch (err: Throwable) {
++      // OmniDoc diagnostics: surface the full Java stack (JSI swallows it —
++      // the JS side only ever sees "NullPointerException" with no frames).
++      android.util.Log.e("DocumentScanner", "scanDocument crashed", err)
++      pendingPromise = null
++      val frames = err.stackTrace.take(8).joinToString(" | ") { f ->
++        f.className.substringAfterLast('.') + "." + f.methodName + ":" + f.lineNumber
++      }
++      promise.reject(
++        "document scan error",
++        (err.javaClass.simpleName + ": " + err.message + " @ " + frames).take(700),
++      )
++    }
++  }
++
++  private fun scanDocumentInstrumented(options: ReadableMap, promise: Promise) {
+     val currentActivity = reactApplicationContext.getCurrentActivity()
+-    val response: WritableMap = WritableNativeMap()
++    if (currentActivity == null) {
++      promise.reject("document scan error", "No foreground activity to launch the scanner")
++      return
++    }
++    if (pendingPromise != null) {
++      promise.reject("document scan error", "A scan is already in progress")
++      return
++    }
+ 
+     val documentScannerOptionsBuilder = GmsDocumentScannerOptions.Builder()
+       .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+@@ -59,7 +110,9 @@ class DocumentScannerModule(reactContext: ReactApplicationContext) :
+       )
+     }
+ 
+-    val croppedImageQuality: Int = if (options.hasKey("croppedImageQuality")) {
++    pendingWantsBase64 = options.hasKey("responseType") &&
++      Objects.equals(options.getString("responseType"), "base64")
++    pendingImageQuality = if (options.hasKey("croppedImageQuality")) {
+       options.getInt("croppedImageQuality")
+     } else {
+       100
+@@ -67,72 +120,78 @@ class DocumentScannerModule(reactContext: ReactApplicationContext) :
+ 
+     val scanner: GmsDocumentScanner =
+       GmsDocumentScanning.getClient(documentScannerOptionsBuilder.build())
+-    val scannerLauncher: ActivityResultLauncher<IntentSenderRequest?> =
+-      (currentActivity as ComponentActivity).activityResultRegistry.register(
+-        "document-scanner",
+-        StartIntentSenderForResult(),
+-        { result ->
+-          if (result.resultCode == Activity.RESULT_OK) {
+-            val documentScanningResult: GmsDocumentScanningResult? =
+-              GmsDocumentScanningResult.fromActivityResultIntent(
+-                result.data
+-              )
+-            val docScanResults: WritableArray = WritableNativeArray()
+-
+-            if (documentScanningResult != null) {
+-              val pages: MutableList<Page>? = documentScanningResult.pages
+-              if (pages != null) {
+-                for (page in pages) {
+-                  val croppedImageUri: Uri = page.imageUri
+-                  var croppedImageResults: String? = croppedImageUri.toString()
+-
+-                  if (options.hasKey("responseType") && Objects.equals(
+-                      options.getString("responseType"),
+-                      "base64"
+-                    )
+-                  ) {
+-                    try {
+-                      croppedImageResults =
+-                        this.getImageInBase64(currentActivity, croppedImageUri, croppedImageQuality)
+-                    } catch (error: FileNotFoundException) {
+-                      promise.reject("document scan error", error.message)
+-                    }
+-                  }
+-
+-                  docScanResults.pushString(croppedImageResults)
+-                }
+-              }
+-            }
+ 
+-            response.putArray(
+-              "scannedImages",
+-              docScanResults
++    pendingPromise = promise
++
++    // OmniDoc patch: getStartScanIntent must run on the MAIN thread — on the
++    // NativeModules background thread ML Kit's gms internals NPE on every
++    // call after the first (see Log.e stack: zu2.<init> requireNonNull).
++    com.facebook.react.bridge.UiThreadUtil.runOnUiThread {
++      scanner.getStartScanIntent(currentActivity)
++        .addOnSuccessListener({ intentSender ->
++          try {
++            currentActivity.startIntentSenderForResult(
++              intentSender, SCAN_REQUEST_CODE, null, 0, 0, 0
+             )
+-            response.putString("status", "success")
+-            promise.resolve(response)
+-          } else if (result.resultCode == Activity.RESULT_CANCELED) {
+-            // when user cancels document scan
+-            response.putString("status", "cancel")
+-            promise.resolve(response)
++          } catch (err: Exception) {
++            pendingPromise = null
++            promise.reject("document scan error", err.message)
++          }
++        })
++        .addOnFailureListener({ error ->
++          pendingPromise = null
++          promise.reject("document scan error", error.message)
++        })
++    }
++  }
++
++  override fun onActivityResult(
++    activity: Activity, requestCode: Int, resultCode: Int, data: Intent?
++  ) {
++    if (requestCode != SCAN_REQUEST_CODE) {
++      return
++    }
++    val promise = pendingPromise ?: return
++    pendingPromise = null
++
++    val response: WritableMap = WritableNativeMap()
++    if (resultCode == Activity.RESULT_OK) {
++      val documentScanningResult: GmsDocumentScanningResult? =
++        GmsDocumentScanningResult.fromActivityResultIntent(data)
++      val docScanResults: WritableArray = WritableNativeArray()
++
++      if (documentScanningResult != null) {
++        val pages: MutableList<Page>? = documentScanningResult.pages
++        if (pages != null) {
++          for (page in pages) {
++            val croppedImageUri: Uri = page.imageUri
++            if (pendingWantsBase64) {
++              try {
++                docScanResults.pushString(
++                  this.getImageInBase64(activity, croppedImageUri, pendingImageQuality)
++                )
++              } catch (error: FileNotFoundException) {
++                promise.reject("document scan error", error.message)
++                return
++              }
++            } else {
++              docScanResults.pushString(croppedImageUri.toString())
++            }
+           }
+         }
+-      )
++      }
+ 
+-    scanner.getStartScanIntent(currentActivity)
+-      .addOnSuccessListener({ intentSender ->
+-        scannerLauncher.launch(
+-          IntentSenderRequest.Builder(
+-            intentSender
+-          ).build()
+-        )
+-      })
+-      .addOnFailureListener({ error ->
+-        // document scan error
+-        promise.reject("document scan error", error.message)
+-      })
++      response.putArray("scannedImages", docScanResults)
++      response.putString("status", "success")
++      promise.resolve(response)
++    } else {
++      // when user cancels document scan
++      response.putString("status", "cancel")
++      promise.resolve(response)
++    }
+   }
+ 
+-  companion object {
+-    const val NAME = "DocumentScanner"
++  override fun onNewIntent(intent: Intent) {
++    // Not used — OmniDoc's own IncomingIntentModule handles warm-start intents.
+   }
+ }
